@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graphifyy"
+version = "0.4.23+godot1"
+description = "graphify fork with GDScript AST backend"
+requires-python = ">=3.10"
+dependencies = [
+  "networkx",
+  "tree-sitter>=0.23.0",
+  "tree-sitter-python",
+  "tree-sitter-javascript",
+  "tree-sitter-typescript",
+  "tree-sitter-go",
+  "tree-sitter-rust",
+  "tree-sitter-java",
+  "tree-sitter-c",
+  "tree-sitter-cpp",
+  "tree-sitter-ruby",
+  "tree-sitter-c-sharp",
+  "tree-sitter-kotlin",
+  "tree-sitter-scala",
+  "tree-sitter-php",
+  "tree-sitter-swift",
+  "tree-sitter-lua",
+  "tree-sitter-zig",
+  "tree-sitter-powershell",
+  "tree-sitter-elixir",
+  "tree-sitter-objc",
+  "tree-sitter-julia",
+  "tree-sitter-verilog",
+  "tree-sitter-language-pack",
+]
+
+[project.scripts]
+graphify = "graphify.__main__:main"
+
+[tool.setuptools]
+packages = ["graphify"]
+
+[tool.setuptools.package-data]
+graphify = ["*.md"]
