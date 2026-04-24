@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "graphifyy"
-version = "0.5.0"
-description = "AI coding assistant skill (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, Aider, OpenClaw, Factory Droid, Trae, Hermes, Kiro, Google Antigravity) - turn any folder of code, docs, papers, images, or videos into a queryable knowledge graph"
+version = "0.5.0+godot1"
+description = "graphify fork with GDScript / Godot AST backend (adds .gd, .tscn, .tres extractors)"
 readme = "README.md"
 license = { file = "LICENSE" }
-keywords = ["claude", "claude-code", "codex", "opencode", "cursor", "gemini", "aider", "kiro", "knowledge-graph", "rag", "graphrag", "obsidian", "community-detection", "tree-sitter", "leiden", "llm"]
+keywords = ["claude", "claude-code", "codex", "opencode", "cursor", "gemini", "aider", "kiro", "knowledge-graph", "rag", "graphrag", "obsidian", "community-detection", "tree-sitter", "leiden", "llm", "godot", "gdscript"]
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "networkx",
@@ -34,12 +34,14 @@ dependencies = [
     "tree-sitter-objc",
     "tree-sitter-julia",
     "tree-sitter-verilog",
+    "tree-sitter-language-pack",
 ]
 
 [project.urls]
-Homepage = "https://github.com/safishamsi/graphify"
-Repository = "https://github.com/safishamsi/graphify"
-Issues = "https://github.com/safishamsi/graphify/issues"
+Homepage = "https://github.com/hidalgob/graphify-godot"
+Repository = "https://github.com/hidalgob/graphify-godot"
+Upstream = "https://github.com/safishamsi/graphify"
+Issues = "https://github.com/hidalgob/graphify-godot/issues"
 
 [project.optional-dependencies]
 mcp = ["mcp"]
