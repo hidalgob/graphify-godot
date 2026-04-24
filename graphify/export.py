@@ -305,13 +305,28 @@ def to_json(G: nx.Graph, communities: dict[int, list[str]], output_path: str, *,
         data = json_graph.node_link_data(G, edges="links")
     except TypeError:
         data = json_graph.node_link_data(G)
+    # Relativize absolute-path source_file fields against the active extraction
+    # root so graph.json is byte-portable across machines. Catches fresh
+    # extractor output, preserved semantic layer from an earlier run, and any
+    # other path that reached the graph with an absolute source_file.
+    from graphify.extract import _rel_path_str
     for node in data["nodes"]:
         node["community"] = node_community.get(node["id"])
         node["norm_label"] = _strip_diacritics(node.get("label", "")).lower()
+        sf = node.get("source_file")
+        if sf:
+            rel = _rel_path_str(sf)
+            if rel is not None:
+                node["source_file"] = rel
     for link in data["links"]:
         if "confidence_score" not in link:
             conf = link.get("confidence", "EXTRACTED")
             link["confidence_score"] = _CONFIDENCE_SCORE_DEFAULTS.get(conf, 1.0)
+        sf = link.get("source_file")
+        if sf:
+            rel = _rel_path_str(sf)
+            if rel is not None:
+                link["source_file"] = rel
     data["hyperedges"] = getattr(G, "graph", {}).get("hyperedges", [])
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)

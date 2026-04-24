@@ -11,9 +11,68 @@ from typing import Callable, Any
 from .cache import load_cached, save_cached
 
 
+# Project root for relativizing absolute filesystem paths when emitting node IDs
+# and source_file fields. Set by extract() at the start of each run. When unset,
+# _make_id / _rel_path_str fall back to the pre-fix behavior (absolute paths baked
+# into IDs), so callers outside extract() keep working.
+_ID_ROOT: Path | None = None
+
+
+def _rel_path_str(p) -> str | None:
+    """If p is an absolute path under _ID_ROOT, return its posix-relative form;
+    otherwise None.
+
+    Handles three cases:
+    1. Same-platform absolute path → Path.relative_to()
+    2. Cross-platform absolute path (e.g. a Windows path like "C:\\Users\\...\\Meridian\\..."
+       seen on Linux, or vice-versa) → strip everything up to and including the
+       project directory name. Enables merging a semantic layer from a prior
+       run on a different OS without keeping the old absolute paths.
+    3. Relative or unrecognized path → None (caller keeps the original).
+    """
+    if _ID_ROOT is None:
+        return None
+    s = str(p)
+    if not s:
+        return None
+    # Case 1: native absolute path
+    try:
+        pp = Path(s)
+        if pp.is_absolute():
+            try:
+                return pp.relative_to(_ID_ROOT).as_posix()
+            except ValueError:
+                try:
+                    return pp.resolve().relative_to(_ID_ROOT).as_posix()
+                except (ValueError, OSError):
+                    pass  # falls through to the cross-platform heuristic
+    except (TypeError, ValueError):
+        pass
+    # Case 2: cross-platform strip-to-project-name heuristic. Normalize separators
+    # and look for the project folder name surrounded by separators.
+    norm = s.replace("\\", "/")
+    marker = f"/{_ID_ROOT.name}/"
+    idx = norm.rfind(marker)
+    if idx != -1:
+        return norm[idx + len(marker):]
+    return None
+
+
 def _make_id(*parts: str) -> str:
-    """Build a stable node ID from one or more name parts."""
-    combined = "_".join(p.strip("_.") for p in parts if p)
+    """Build a stable node ID from one or more name parts.
+
+    Absolute filesystem paths among the parts are rewritten to project-relative
+    posix form (when _ID_ROOT is set), so graph IDs are identical whether the
+    extractor runs on Windows, macOS, or Linux, and whether the project lives
+    at C:\\Users\\… or /home/…."""
+    norm_parts: list[str] = []
+    for p in parts:
+        if p:
+            rel = _rel_path_str(p)
+            if rel is not None:
+                p = rel
+        norm_parts.append(p)
+    combined = "_".join(pp.strip("_.") for pp in norm_parts if pp)
     cleaned = re.sub(r"[^a-zA-Z0-9]+", "_", combined)
     return cleaned.strip("_").lower()
 
@@ -3768,6 +3827,16 @@ def extract(paths: list[Path], cache_root: Path | None = None) -> dict:
         root = Path(".")
     root = root.resolve()
 
+    # Enable absolute-path → project-relative rewriting inside _make_id and the
+    # source_file post-pass below. Stays set after extract() returns; next call
+    # overwrites it. No reset to keep the diff minimal — _make_id is only called
+    # from within this module during extraction.
+    global _ID_ROOT
+    try:
+        _ID_ROOT = (cache_root or root).resolve()
+    except Exception:
+        _ID_ROOT = None
+
     _DISPATCH: dict[str, Any] = {
         ".py": extract_python,
         ".js": extract_js,
@@ -3911,6 +3980,22 @@ def extract(paths: list[Path], cache_root: Path | None = None) -> dict:
                     "source_location": rc.get("source_location"),
                     "weight": 1.0,
                 })
+
+    # Rewrite source_file fields to project-relative posix form so graph.json
+    # is portable across machines. Extractors set these to str(path) (absolute)
+    # for speed; we normalize here in one pass.
+    for item in all_nodes:
+        sf = item.get("source_file")
+        if sf:
+            rel = _rel_path_str(sf)
+            if rel is not None:
+                item["source_file"] = rel
+    for item in all_edges:
+        sf = item.get("source_file")
+        if sf:
+            rel = _rel_path_str(sf)
+            if rel is not None:
+                item["source_file"] = rel
 
     return {
         "nodes": all_nodes,

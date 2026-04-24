@@ -17,8 +17,14 @@ def _body_content(content: bytes) -> bytes:
     return content
 
 
+# Bump when cached extraction values become incompatible with the current code
+# (not when keys change — keys are derived from file content). v2 = node IDs
+# and source_file fields are project-relative (see extract._ID_ROOT).
+_CACHE_VERSION = b"v2"
+
+
 def file_hash(path: Path, root: Path = Path(".")) -> str:
-    """SHA256 of file contents + path relative to root.
+    """SHA256 of file contents + path relative to root + cache schema version.
 
     Using a relative path (not absolute) makes cache entries portable across
     machines and checkout directories, so shared caches and CI work correctly.
@@ -40,6 +46,8 @@ def file_hash(path: Path, root: Path = Path(".")) -> str:
         h.update(str(rel).encode())
     except ValueError:
         h.update(str(p.resolve()).encode())
+    h.update(b"\x00")
+    h.update(_CACHE_VERSION)
     return h.hexdigest()
 
 
