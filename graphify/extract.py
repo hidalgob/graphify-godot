@@ -1785,9 +1785,10 @@ def extract_gdscript(path: Path) -> dict:
     nodes: list[dict] = []
     edges: list[dict] = []
     seen_ids: set[str] = set()
-    function_bodies: list[tuple[str, Any]] = []
-    # Signals defined in this file, keyed by simple name → node id
-    signal_nids: dict[str, str] = {}
+    function_bodies: list[tuple[str, Any, str]] = []
+    callables_by_scope: dict[str, dict[str, str]] = {}
+    signals_by_scope: dict[str, dict[str, str]] = {}
+    raw_connections: list[dict] = []
 
     def add_node(nid: str, label: str, line: int) -> None:
         if nid not in seen_ids:
@@ -1924,7 +1925,7 @@ def extract_gdscript(path: Path) -> dict:
                 sig_nid = _make_id(stem, "signal", sig_name)
                 add_node(sig_nid, f"{sig_name}(signal)", line)
                 add_edge(scope_nid, sig_nid, "contains", line)
-                signal_nids[sig_name] = sig_nid
+                signals_by_scope.setdefault(scope_nid, {})[sig_name] = sig_nid
             return
 
         if t == "class_definition":
@@ -1967,9 +1968,10 @@ def extract_gdscript(path: Path) -> dict:
                 func_nid = _make_id(stem, func_name)
                 add_node(func_nid, f"{func_name}()", line)
                 add_edge(file_nid, func_nid, "contains", line)
+            callables_by_scope.setdefault(scope_nid, {})[func_name] = func_nid
             body = node.child_by_field_name("body")
             if body:
-                function_bodies.append((func_nid, body))
+                function_bodies.append((func_nid, body, scope_nid))
             return
 
         # Default: recurse but preserve class context only for direct children of classes
@@ -2008,7 +2010,7 @@ def extract_gdscript(path: Path) -> dict:
             # before the attribute_call
         return prev_name
 
-    def walk_calls(node, caller_nid: str, parent=None) -> None:
+    def walk_calls(node, caller_nid: str, scope_nid: str, parent=None) -> None:
         t = node.type
         # Boundary: don't recurse into nested function definitions
         if t in ("function_definition", "constructor_definition") and parent is not None:
@@ -2026,7 +2028,7 @@ def extract_gdscript(path: Path) -> dict:
                 if callee_name == "emit" and parent is not None and parent.type == "attribute":
                     sig_name = _parent_attribute_prev_ident(node, parent)
                     if sig_name:
-                        sig_nid = signal_nids.get(sig_name) or label_to_nid.get(sig_name.lower())
+                        sig_nid = signals_by_scope.get(scope_nid, {}).get(sig_name)
                         if sig_nid and sig_nid != caller_nid:
                             key = (caller_nid, sig_nid, "emits")
                             if key not in seen_call_pairs:
@@ -2048,24 +2050,27 @@ def extract_gdscript(path: Path) -> dict:
                                 break
                     sig_name = _parent_attribute_prev_ident(node, parent)
                     if sig_name and callback_name:
-                        sig_nid = signal_nids.get(sig_name) or label_to_nid.get(sig_name.lower())
-                        cb_nid = label_to_nid.get(callback_name.lower())
+                        sig_nid = signals_by_scope.get(scope_nid, {}).get(sig_name)
+                        cb_nid = callables_by_scope.get(scope_nid, {}).get(callback_name)
                         line = node.start_point[0] + 1
                         if sig_nid and cb_nid and sig_nid != cb_nid:
                             key = (sig_nid, cb_nid, "connected_to")
                             if key not in seen_call_pairs:
                                 seen_call_pairs.add(key)
                                 add_edge(sig_nid, cb_nid, "connected_to", line)
-                        elif sig_nid and callback_name:
-                            # Callback not resolved locally — defer
-                            raw_calls.append({
-                                "caller_nid": sig_nid,
-                                "callee": callback_name,
+                        else:
+                            raw_connections.append({
+                                "signal_nid": sig_nid,
+                                "signal": sig_name,
+                                "callback_nid": cb_nid,
+                                "callback": callback_name,
                                 "source_file": str_path,
                                 "source_location": f"L{line}",
                             })
                 else:
-                    tgt_nid = label_to_nid.get(callee_name.lower())
+                    tgt_nid = callables_by_scope.get(scope_nid, {}).get(
+                        callee_name
+                    ) or label_to_nid.get(callee_name.lower())
                     line = node.start_point[0] + 1
                     if tgt_nid and tgt_nid != caller_nid:
                         key = (caller_nid, tgt_nid, "calls")
@@ -2081,12 +2086,12 @@ def extract_gdscript(path: Path) -> dict:
                         })
 
         for child in node.children:
-            walk_calls(child, caller_nid, parent=node)
+            walk_calls(child, caller_nid, scope_nid, parent=node)
 
-    for caller_nid, body_node in function_bodies:
+    for caller_nid, body_node, scope_nid in function_bodies:
         # Walk children directly so we don't stop at the body itself
         for child in body_node.children:
-            walk_calls(child, caller_nid, parent=body_node)
+            walk_calls(child, caller_nid, scope_nid, parent=body_node)
 
     clean_edges = [
         e for e in edges
@@ -2095,7 +2100,12 @@ def extract_gdscript(path: Path) -> dict:
             e["relation"] in ("imports", "imports_from", "inherits")
         )
     ]
-    return {"nodes": nodes, "edges": clean_edges, "raw_calls": raw_calls}
+    return {
+        "nodes": nodes,
+        "edges": clean_edges,
+        "raw_calls": raw_calls,
+        "raw_connections": raw_connections,
+    }
 
 
 # ── Godot scene/resource extractor (regex, no tree-sitter) ───────────────────
@@ -3954,13 +3964,53 @@ def extract(paths: list[Path], cache_root: Path | None = None) -> dict:
     # Each extractor saved unresolved calls in raw_calls. Now that we have all
     # nodes from all files, resolve any callee that exists in another file.
     global_label_to_nid: dict[str, str] = {}
+    global_label_to_nids: dict[str, set[str]] = {}
+    global_signal_to_nids: dict[str, set[str]] = {}
     for n in all_nodes:
         raw = n.get("label", "")
         normalised = raw.strip("()").lstrip(".")
         if normalised:
             global_label_to_nid[normalised.lower()] = n["id"]
+            global_label_to_nids.setdefault(normalised.lower(), set()).add(n["id"])
+        if raw.endswith("(signal)"):
+            signal_name = raw[:-len("(signal)")].strip().lower()
+            global_signal_to_nids.setdefault(signal_name, set()).add(n["id"])
 
     existing_pairs = {(e["source"], e["target"]) for e in all_edges}
+    for result in per_file:
+        for connection in result.get("raw_connections", []):
+            signal_nid = connection.get("signal_nid")
+            if signal_nid is None:
+                signal_candidates = global_signal_to_nids.get(
+                    connection.get("signal", "").lower(), set()
+                )
+                if len(signal_candidates) == 1:
+                    signal_nid = next(iter(signal_candidates))
+            callback_nid = connection.get("callback_nid")
+            if callback_nid is None:
+                callback_candidates = global_label_to_nids.get(
+                    connection.get("callback", "").lower(), set()
+                )
+                if len(callback_candidates) == 1:
+                    callback_nid = next(iter(callback_candidates))
+            if (
+                signal_nid
+                and callback_nid
+                and signal_nid != callback_nid
+                and (signal_nid, callback_nid) not in existing_pairs
+            ):
+                existing_pairs.add((signal_nid, callback_nid))
+                all_edges.append({
+                    "source": signal_nid,
+                    "target": callback_nid,
+                    "relation": "connected_to",
+                    "confidence": "INFERRED",
+                    "confidence_score": 0.8,
+                    "source_file": connection.get("source_file", ""),
+                    "source_location": connection.get("source_location"),
+                    "weight": 1.0,
+                })
+
     for result in per_file:
         for rc in result.get("raw_calls", []):
             callee = rc.get("callee", "")

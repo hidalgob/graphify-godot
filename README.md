@@ -30,7 +30,7 @@ This fork adds:
 | `signal bar(...)` | Signal node, `file --contains--> bar(signal)` |
 | `preload("res://x.gd")` / `load("res://x.gd")` | `file --imports_from--> x.gd` (res:// resolved via `project.godot` root) |
 | `signal.emit(...)` | `caller_fn --emits--> signal` |
-| `signal.connect(cb)` | `signal --connected_to--> cb` (when both are local) |
+| `signal.connect(cb)` | `signal --connected_to--> cb` (local or uniquely resolvable across files) |
 | Function body | `caller_fn --calls--> callee` (local + cross-file INFERRED) |
 
 ### `.tscn` (scene)
@@ -140,15 +140,6 @@ Put this in `.graphifyignore` at your project root.
 ## Known gaps
 
 - **No `.gdshader` parsing.** Shaders are ignored.
-- **Cross-file `signal.connect(cb)` is partial.** When a file calls
-  `EventBus.enemy_killed.connect(_on_enemy_killed)`, the signal lives in
-  `event_bus.gd` (a different file) and the connect call sits in your file.
-  The `connected_to` edge is emitted only when signal + callback are in the
-  same file. Cross-file wiring shows up as a generic `calls` edge on the
-  callback instead.
-- **No inner-class scope awareness.** A method call inside `class InnerData`
-  that targets another inner method is resolved by global label lookup,
-  which can collide with a top-level function of the same name.
 - **Dynamic loads (`load(some_var)`, directory scans) are invisible.** Godot
   projects that enumerate `res://balance/achievements/` at runtime will have
   those `.tres` files appear as orphan nodes. This is a limitation of static
